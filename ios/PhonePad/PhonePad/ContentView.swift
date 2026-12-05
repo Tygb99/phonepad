@@ -66,8 +66,9 @@ private struct PadButtonStyle: ButtonStyle {
 
 struct ContentView: View {
     @EnvironmentObject private var mouseController: BLEMouseController
-    @State private var pointerSensitivity = 1.0
-    @State private var scrollSensitivity = 1.0
+    // Kept across launches. 4.5 is 1.5x the 3.0 maximum the owner was using (2026-12-05).
+    @AppStorage("pointerSensitivity") private var pointerSensitivity = 4.5
+    @AppStorage("scrollSensitivity") private var scrollSensitivity = 1.0
     @State private var scrollRepeater = ContinuousScrollRepeater()
     @State private var isKeyboardPresented = false
 
@@ -124,7 +125,7 @@ struct ContentView: View {
             touchSurface
 
             HStack(spacing: 6) {
-                SliderRow(title: "포인터", value: $pointerSensitivity, range: 0.25...3.0)
+                SliderRow(title: "포인터", value: $pointerSensitivity, range: 0.25...6.0)
                 SliderRow(title: "스크롤", value: $scrollSensitivity, range: 0.25...3.0)
             }
             .padding(.top, 10)
