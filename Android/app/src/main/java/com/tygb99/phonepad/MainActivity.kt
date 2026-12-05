@@ -80,6 +80,7 @@ class MainActivity : Activity() {
     private var dragMode = false
     private var lastX = 0f
     private var lastY = 0f
+    private var scrollWheelRemainder = 0f
     private var gestureDistance = 0f
     private var gestureDownX = 0f
     private var gestureDownY = 0f
@@ -1464,6 +1465,7 @@ class MainActivity : Activity() {
             MotionEvent.ACTION_DOWN -> {
                 lastX = event.x
                 lastY = event.y
+                scrollWheelRemainder = 0f
                 gestureDistance = 0f
                 gestureDownX = event.x
                 gestureDownY = event.y
@@ -1483,6 +1485,7 @@ class MainActivity : Activity() {
                 usingScrollGesture = event.pointerCount >= 2
                 lastX = event.x
                 lastY = event.y
+                scrollWheelRemainder = 0f
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.x - lastX
@@ -1496,8 +1499,13 @@ class MainActivity : Activity() {
                     abs(event.x - gestureDownX) + abs(event.y - gestureDownY),
                 )
                 if (event.pointerCount >= 2 || usingScrollGesture) {
-                    val wheel = (-dy / 11f).roundToInt().coerceIn(-12, 12)
-                    if (wheel != 0) sendMouseReport(0, 0, currentButtons(), wheel, 0)
+                    // The fraction carries over, so slow strokes still scroll at 30 px per tick.
+                    scrollWheelRemainder += -dy / SCROLL_PX_PER_WHEEL_TICK
+                    val wheel = scrollWheelRemainder.toInt().coerceIn(-12, 12)
+                    if (wheel != 0) {
+                        scrollWheelRemainder -= wheel
+                        sendMouseReport(0, 0, currentButtons(), wheel, 0)
+                    }
                 } else {
                     val moveX = (dx * POINTER_SCALE).roundToInt().coerceIn(-127, 127)
                     val moveY = (dy * POINTER_SCALE).roundToInt().coerceIn(-127, 127)
@@ -2333,6 +2341,10 @@ class MainActivity : Activity() {
         private const val LEFT_BUTTON = 1
         private const val RIGHT_BUTTON = 2
         private const val POINTER_SCALE = 1.55f
+
+        // Two-finger scroll: one wheel tick per 30 px, 2.7x slower than the old 11 px and the same as
+        // iOS's 10 pt on a 3x screen, which the owner asked for on 2026-12-05 (#19).
+        private const val SCROLL_PX_PER_WHEEL_TICK = 30f
         private const val DISCOVERABLE_SECONDS = 300
         private const val CLICK_RELEASE_DELAY_MS = 35L
         private const val KEY_CHORD_STAGE_DELAY_MS = 30L
