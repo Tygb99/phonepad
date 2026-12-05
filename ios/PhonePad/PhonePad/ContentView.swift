@@ -753,6 +753,7 @@ final class TouchPadUIView: UIView {
     private var tapTravel: CGVector?
     private var tapPathLength: CGFloat = 0
     private var touchStartCount = 0
+    private var awaitingFirstMove = false
     private var touchStartTime = CACurrentMediaTime()
     private var lastMoveTime = CACurrentMediaTime()
     private var scrollVelocity = 0.0
@@ -784,6 +785,7 @@ final class TouchPadUIView: UIView {
         phonePadDebugLog("touch began n=\(touchStartCount) x=\(centroid.x) y=\(centroid.y)")
         mode = touchStartCount >= 2 ? .scroll : .pointer
         lastCentroid = centroid
+        awaitingFirstMove = true
         tapTravel = .zero
         tapPathLength = 0
         touchStartTime = CACurrentMediaTime()
@@ -803,9 +805,14 @@ final class TouchPadUIView: UIView {
         let dt = max(0.001, now - lastMoveTime)
         let dx = centroid.x - lastCentroid.x
         let dy = centroid.y - lastCentroid.y
-        phonePadDebugLog("touch move n=\(localTouches.count) dt_ms=\(Int(dt * 1000)) dx=\(dx) dy=\(dy)")
+        phonePadDebugLog("touch move n=\(localTouches.count) dt_ms=\(Int(dt * 1000)) dx=\(dx) dy=\(dy) first=\(awaitingFirstMove)")
 
-        if localTouches.count >= 2 {
+        // iOS holds back movement for ~0.25-0.4 s after touch-down and reports it all in the first
+        // touchesMoved (3-14 pt measured with lips). Sending it made the cursor jump (#14), so the
+        // first move only re-anchors; it still counts toward the tap path below.
+        if awaitingFirstMove {
+            awaitingFirstMove = false
+        } else if localTouches.count >= 2 {
             mode = .scroll
             scroll(by: (-dy / 10.0) * scrollSensitivity)
             scrollVelocity = (-Double(dy) / dt / 7.5) * scrollSensitivity

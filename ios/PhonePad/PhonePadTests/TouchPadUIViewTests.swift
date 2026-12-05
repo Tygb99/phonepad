@@ -39,6 +39,9 @@ final class TouchPadUIViewTests: XCTestCase {
         first.fakeLocation = CGPoint(x: 20, y: 60)
         second.fakeLocation = CGPoint(x: 40, y: 60)
         touchPad.touchesMoved([first, second], with: event)
+        first.fakeLocation = CGPoint(x: 20, y: 100)
+        second.fakeLocation = CGPoint(x: 40, y: 100)
+        touchPad.touchesMoved([first, second], with: event)
 
         let inertia = expectation(description: "Staggered lift still starts inertial scrolling")
         inertia.assertForOverFulfill = false
@@ -67,6 +70,9 @@ final class TouchPadUIViewTests: XCTestCase {
         second.fakePhase = .moved
         first.fakeLocation = CGPoint(x: 20, y: 60)
         second.fakeLocation = CGPoint(x: 40, y: 60)
+        touchPad.touchesMoved([first, second], with: event)
+        first.fakeLocation = CGPoint(x: 20, y: 100)
+        second.fakeLocation = CGPoint(x: 40, y: 100)
         touchPad.touchesMoved([first, second], with: event)
         first.fakePhase = .ended
         second.fakePhase = .stationary
@@ -170,6 +176,7 @@ final class TouchPadUIViewTests: XCTestCase {
 
         touchPad.touchesBegan([localTouch], with: event)
         localTouch.fakePhase = .moved
+        touchPad.touchesMoved([localTouch], with: event)
         localTouch.fakeLocation = CGPoint(x: 30, y: 20)
         touchPad.touchesMoved([localTouch], with: event)
 
@@ -196,6 +203,7 @@ final class TouchPadUIViewTests: XCTestCase {
 
         touchPad.touchesBegan([localTouch], with: event)
         localTouch.fakePhase = .moved
+        touchPad.touchesMoved([localTouch], with: event)
         localTouch.fakeLocation = CGPoint(x: 150, y: 20)
         touchPad.touchesMoved([localTouch], with: event)
         localTouch.fakePhase = .ended
@@ -223,6 +231,7 @@ final class TouchPadUIViewTests: XCTestCase {
         touchPad.touchesBegan([firstTouch, secondTouch], with: event)
         firstTouch.fakePhase = .moved
         secondTouch.fakePhase = .moved
+        touchPad.touchesMoved([firstTouch, secondTouch], with: event)
         firstTouch.fakeLocation = CGPoint(x: 20, y: 40)
         secondTouch.fakeLocation = CGPoint(x: 40, y: 40)
         touchPad.touchesMoved([firstTouch, secondTouch], with: event)
@@ -277,6 +286,28 @@ final class TouchPadUIViewTests: XCTestCase {
         touchPad.touchesEnded([secondTouch], with: event)
 
         wait(for: [completedTap], timeout: 0.1)
+    }
+
+    func testHeldBackFirstMoveDoesNotJumpThePointer() {
+        let touchPad = TouchPadUIView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let localTouch = FakeTouch(phase: .began, location: CGPoint(x: 20, y: 20))
+        let event = FakeEvent(
+            allTouches: [localTouch],
+            touchesByView: [ObjectIdentifier(touchPad): [localTouch]]
+        )
+        var moves: [CGVector] = []
+        touchPad.onMove = { dx, dy in moves.append(CGVector(dx: dx, dy: dy)) }
+
+        touchPad.touchesBegan([localTouch], with: event)
+        localTouch.fakePhase = .moved
+        localTouch.fakeLocation = CGPoint(x: 32, y: 20)
+        touchPad.touchesMoved([localTouch], with: event)
+        XCTAssertEqual(moves, [], "The movement iOS held back after touch-down must not be sent at once")
+
+        localTouch.fakeLocation = CGPoint(x: 34, y: 21)
+        touchPad.touchesMoved([localTouch], with: event)
+        XCTAssertEqual(moves, [CGVector(dx: 2, dy: 1)])
+        touchPad.touchesCancelled([localTouch], with: event)
     }
 }
 
