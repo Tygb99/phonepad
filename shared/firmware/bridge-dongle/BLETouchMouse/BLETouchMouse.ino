@@ -181,6 +181,19 @@ class ServerCallbacks : public BLEServerCallbacks {
     Serial.println("BLE connected");
   }
 
+  // iOS connects at 30 ms by default, so two 16 ms touch packets land per connection event and the
+  // cursor moves at about 33 Hz (#13). Ask for 15 ms: min == max == 15 ms is the shortest interval
+  // Apple's accessory guidelines allow. Units: interval 1.25 ms, supervision timeout 10 ms (4 s).
+#if defined(CONFIG_NIMBLE_ENABLED)
+  void onConnect(BLEServer *server, ble_gap_conn_desc *desc) override {
+    server->updateConnParams(desc->conn_handle, 12, 12, 0, 400);
+  }
+#else
+  void onConnect(BLEServer *server, esp_ble_gatts_cb_param_t *param) override {
+    server->updateConnParams(param->connect.remote_bda, 12, 12, 0, 400);
+  }
+#endif
+
   void onDisconnect(BLEServer *server) override {
     bleConnected = false;
     releaseAllInputs();

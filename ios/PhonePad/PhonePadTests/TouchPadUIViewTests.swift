@@ -311,6 +311,26 @@ final class TouchPadUIViewTests: XCTestCase {
     }
 }
 
+final class MoveAccumulatorTests: XCTestCase {
+    func testFractionsCarryIntoLaterPackets() {
+        var accumulator = MoveAccumulator()
+        var sent: [Int8] = []
+        for _ in 0..<5 {
+            accumulator.add(dx: 0.4, dy: 0)
+            if let counts = accumulator.takeCounts() { sent.append(counts.dx) }
+        }
+        XCTAssertEqual(sent, [1, 1], "Five 0.4 steps must still move 2 counts in total")
+    }
+
+    func testLargeMoveSplitsIntoInt8Packets() {
+        var accumulator = MoveAccumulator()
+        accumulator.add(dx: 300, dy: -10)
+        var packets: [Int8] = []
+        while let counts = accumulator.takeCounts() { packets.append(counts.dx) }
+        XCTAssertEqual(packets, [127, 127, 46])
+    }
+}
+
 private final class FakeTouch: UITouch {
     var fakePhase: UITouch.Phase
     var fakeLocation: CGPoint

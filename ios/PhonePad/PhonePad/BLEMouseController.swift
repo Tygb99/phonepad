@@ -33,6 +33,7 @@ final class BLEMouseController: NSObject, ObservableObject {
     private var connectedPeripheral: CBPeripheral?
     private var mouseCharacteristic: CBCharacteristic?
     private var currentButtons: UInt8 = 0
+    private var pendingMove = MoveAccumulator()
     private var shouldAutoConnect = true
     private var nextSequenceID: UInt8 = 0
     private var isFallbackScan = false
@@ -118,12 +119,23 @@ final class BLEMouseController: NSObject, ObservableObject {
 
     func move(dx: Double, dy: Double) {
         phonePadDebugLog("mouse move dx=\(dx) dy=\(dy) canSend=\(connectedPeripheral?.canSendWriteWithoutResponse ?? false)")
-        sendPacket(
-            dx: Self.clampInt8(dx),
-            dy: Self.clampInt8(dy),
-            buttons: currentButtons,
-            wheel: 0
-        )
+        pendingMove.add(dx: dx, dy: dy)
+        flushPendingMove()
+    }
+
+    // Whole counts go out now and the fraction rides on the next packet, so slow strokes keep
+    // their exact length (#13). While CoreBluetooth's write-without-response buffer is full the
+    // movement waits here and merges, and peripheralIsReady(toSendWriteWithoutResponse:) sends it.
+    private func flushPendingMove() {
+        guard let connectedPeripheral, let mouseCharacteristic else {
+            pendingMove.reset()
+            return
+        }
+        let usesWriteBuffer = mouseCharacteristic.properties.contains(.writeWithoutResponse)
+        while !usesWriteBuffer || connectedPeripheral.canSendWriteWithoutResponse,
+              let counts = pendingMove.takeCounts() {
+            sendPacket(dx: counts.dx, dy: counts.dy, buttons: currentButtons, wheel: 0)
+        }
     }
 
     func setButton(_ button: MouseButton, pressed: Bool) {
@@ -169,6 +181,7 @@ final class BLEMouseController: NSObject, ObservableObject {
 
     func releaseAll() {
         currentButtons = 0
+        pendingMove.reset()
         writeControlPacket(Data([Self.packetReleaseAll, nextSequence()]))
     }
 
@@ -236,11 +249,6 @@ final class BLEMouseController: NSObject, ObservableObject {
         return nextSequenceID
     }
 
-    private static func clampInt8(_ value: Double) -> Int8 {
-        let rounded = Int(value.rounded())
-        return Int8(max(-127, min(127, rounded)))
-    }
-
     private func resetConnectionState(status: String) {
         fallbackScanTask?.cancel()
         fallbackScanTask = nil
@@ -249,6 +257,7 @@ final class BLEMouseController: NSObject, ObservableObject {
         connectedPeripheral = nil
         mouseCharacteristic = nil
         currentButtons = 0
+        pendingMove.reset()
         isConnected = false
         statusText = status
     }
@@ -366,6 +375,39 @@ extension BLEMouseController: CBPeripheralDelegate {
         isConnected = true
         isScanning = false
         statusText = "Connected to \(peripheral.name ?? "BLE Touch Mouse")"
+    }
+
+    func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        flushPendingMove()
+    }
+}
+
+struct MoveAccumulator {
+    private var pendingX = 0.0
+    private var pendingY = 0.0
+
+    mutating func add(dx: Double, dy: Double) {
+        pendingX += dx
+        pendingY += dy
+    }
+
+    mutating func takeCounts() -> (dx: Int8, dy: Int8)? {
+        let dx = Self.clampInt8(pendingX)
+        let dy = Self.clampInt8(pendingY)
+        guard dx != 0 || dy != 0 else { return nil }
+        pendingX -= Double(dx)
+        pendingY -= Double(dy)
+        return (dx, dy)
+    }
+
+    mutating func reset() {
+        pendingX = 0
+        pendingY = 0
+    }
+
+    private static func clampInt8(_ value: Double) -> Int8 {
+        let rounded = Int(value.rounded())
+        return Int8(max(-127, min(127, rounded)))
     }
 }
 
