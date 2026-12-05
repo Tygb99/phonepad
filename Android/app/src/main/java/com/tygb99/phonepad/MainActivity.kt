@@ -82,11 +82,6 @@ class MainActivity : Activity() {
     private var lastY = 0f
     private var scrollWheelRemainder = 0f
     private val pointerMoves = PointerMoveAccumulator(POINTER_SCALE)
-    private var awaitingFirstMove = false
-    private var firstMovePx = 0f
-    private var firstMoveMs = -1L
-    private var laterMovePx = 0f
-    private var laterMoveCount = 0
     private var gestureDistance = 0f
     private var gestureDownX = 0f
     private var gestureDownY = 0f
@@ -1473,11 +1468,6 @@ class MainActivity : Activity() {
                 lastY = event.y
                 scrollWheelRemainder = 0f
                 pointerMoves.reset()
-                awaitingFirstMove = true
-                firstMovePx = 0f
-                firstMoveMs = -1L
-                laterMovePx = 0f
-                laterMoveCount = 0
                 gestureDistance = 0f
                 gestureDownX = event.x
                 gestureDownY = event.y
@@ -1499,7 +1489,6 @@ class MainActivity : Activity() {
                 lastY = event.y
                 scrollWheelRemainder = 0f
                 pointerMoves.reset()
-                awaitingFirstMove = true
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 // event.x follows pointer index 0; when that lip lifts, the other lip becomes index 0.
@@ -1521,15 +1510,7 @@ class MainActivity : Activity() {
                     gestureMaxNetPx,
                     abs(event.x - gestureDownX) + abs(event.y - gestureDownY),
                 )
-                if (awaitingFirstMove) {
-                    // Same rule as iOS #14: the first move after a lip lands only re-anchors, so movement
-                    // the touch panel held back during contact is not sent as a jump. Logged in tap_judge.
-                    awaitingFirstMove = false
-                    if (firstMoveMs < 0) {
-                        firstMovePx = abs(dx) + abs(dy)
-                        firstMoveMs = event.eventTime - event.downTime
-                    }
-                } else if (event.pointerCount >= 2 || usingScrollGesture) {
+                if (event.pointerCount >= 2 || usingScrollGesture) {
                     // The fraction carries over, so slow strokes still scroll at 30 px per tick.
                     scrollWheelRemainder += -dy / SCROLL_PX_PER_WHEEL_TICK
                     val wheel = scrollWheelRemainder.toInt().coerceIn(-12, 12)
@@ -1538,8 +1519,6 @@ class MainActivity : Activity() {
                         sendMouseReport(0, 0, currentButtons(), wheel, 0)
                     }
                 } else {
-                    laterMovePx += abs(dx) + abs(dy)
-                    laterMoveCount++
                     pointerMoves.add(dx, dy)
                     while (true) {
                         val (moveX, moveY) = pointerMoves.next() ?: break
@@ -1596,9 +1575,7 @@ class MainActivity : Activity() {
                 "path_dp=${"%.1f".format(gestureDistance / density)} " +
                 "net_dp=${"%.1f".format(netPx / density)} " +
                 "max_net_dp=${"%.1f".format(maxOf(gestureMaxNetPx, netPx) / density)} " +
-                "moves=$gestureMoveCount pointers=${event.pointerCount} " +
-                "first_move_ms=$firstMoveMs first_move_px=${"%.1f".format(firstMovePx)} " +
-                "later_move_px_avg=${"%.2f".format(if (laterMoveCount > 0) laterMovePx / laterMoveCount else 0f)}",
+                "moves=$gestureMoveCount pointers=${event.pointerCount}",
         )
     }
 
