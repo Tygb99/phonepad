@@ -405,9 +405,12 @@ struct MoveAccumulator {
         pendingY = 0
     }
 
+    // Only whole counts leave; the fraction keeps its sign and stays under 1. Rounding to nearest
+    // turned a pending 0.5 into +1, then the left -0.5 into -1, forever: with a pointer speed that is
+    // not a multiple of 3 (iOS moves in 1/3 pt) the cursor shook +-1 until the BLE buffer filled (#17).
     private static func clampInt8(_ value: Double) -> Int8 {
-        let rounded = Int(value.rounded())
-        return Int8(max(-127, min(127, rounded)))
+        let whole = Int(value.rounded(.towardZero))
+        return Int8(max(-127, min(127, whole)))
     }
 }
 

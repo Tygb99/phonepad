@@ -331,6 +331,27 @@ final class MoveAccumulatorTests: XCTestCase {
         while let counts = accumulator.takeCounts() { packets.append(counts.dx) }
         XCTAssertEqual(packets, [127, 127, 46])
     }
+
+    func testHalfCountDoesNotPingPong() {
+        var accumulator = MoveAccumulator()
+        accumulator.add(dx: 1.5, dy: -0.5)
+        var packets: [(Int8, Int8)] = []
+        while let counts = accumulator.takeCounts(), packets.count < 10 { packets.append(counts) }
+        XCTAssertEqual(packets.map(\.0), [1], "1.5 must send 1 and keep 0.5, not 2 then -1 then +1 ...")
+        XCTAssertEqual(packets.map(\.1), [0])
+    }
+
+    func testSteadyStrokeNeverSendsTheOppositeWay() {
+        // The owner's pointer speed 4.25 on 1/3 pt steps hit exactly 0.5 in 44 of 46 touches.
+        var accumulator = MoveAccumulator()
+        var sent: [Int8] = []
+        for _ in 0..<60 {
+            accumulator.add(dx: 4.25 / 3, dy: 0)
+            while let counts = accumulator.takeCounts(), sent.count < 500 { sent.append(counts.dx) }
+        }
+        XCTAssertTrue(sent.allSatisfy { $0 > 0 })
+        XCTAssertTrue((84...85).contains(sent.reduce(0) { $0 + Int($1) }), "60 x 1.4167 counts is 85")
+    }
 }
 
 private final class FakeTouch: UITouch {
