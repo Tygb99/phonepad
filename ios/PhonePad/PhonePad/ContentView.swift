@@ -73,8 +73,6 @@ struct ContentView: View {
     @AppStorage("scrollButtonSpeed") private var scrollButtonSpeed = 1.0
     @State private var scrollRepeater = ContinuousScrollRepeater()
     @State private var isKeyboardPresented = false
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var deferredEdges: Edge.Set = .bottom
 
     var body: some View {
         GeometryReader { proxy in
@@ -103,35 +101,11 @@ struct ContentView: View {
         }
         .background(PadTheme.background.ignoresSafeArea())
         .preferredColorScheme(.dark)
-        // iOS holds touches near the bottom edge until its home-swipe gate decides (logged
-        // "System gesture gate timed out"): the 스크롤 ↓ button only fired on lift or ~750 ms in (#20).
-        // Deferring the bottom-edge system gesture hands those touches over at once; home then takes two swipes.
-        // After the app came back from home the gate held ↓ again (~745 ms, #21), so every return to active
-        // clears and re-sets the edge, making SwiftUI hand a changed value to the system.
-        .defersSystemGestures(on: deferredEdges)
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            deferredEdges = []
-            DispatchQueue.main.async {
-                deferredEdges = .bottom
-                DispatchQueue.main.async { logDeferredEdges() }
-            }
-        }
         .sheet(isPresented: $isKeyboardPresented) {
             KeyboardSheet()
                 .environmentObject(mouseController)
                 .preferredColorScheme(.dark)
         }
-    }
-
-    private func logDeferredEdges() {
-        phonePadDebugLog({
-            let root = UIApplication.shared.connectedScenes
-                .compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }
-                .first
-            let edges = root?.preferredScreenEdgesDeferringSystemGestures.rawValue ?? 0
-            return "defer edges active root=\(edges)"
-        }())
     }
 
     private var touchpadColumn: some View {
@@ -606,28 +580,10 @@ private struct ScrollHoldButton: View {
         Text(title)
             .padButtonLabel()
             .padSurface(isPressed ? PadTheme.buttonPressed : PadTheme.button, stroke: PadTheme.buttonStroke)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                    .onChanged { value in
-                        guard !isPressed else { return }
-                        isPressed = true
-                        // Touch-down to action, read back from the device log (#21).
-                        phonePadDebugLog(
-                            "scroll press \(initialAmount) delay=\(Int(Date().timeIntervalSince(value.time) * 1000))ms "
-                                + "y=\(Int(value.startLocation.y))"
-                        )
-                        repeater.start(
-                            initialAmount: initialAmount,
-                            repeatAmount: repeatAmount,
-                            speed: speed,
-                            action: onScroll
-                        )
-                    }
-                    .onEnded { _ in
-                        stopScrolling()
-                    }
-            )
+            // Raw touches, not a SwiftUI gesture: iOS's system gesture gate held the DragGesture on
+            // 스크롤 ↓ until it timed out (~750 ms, logged "Gesture: System gesture gate timed out"), while
+            // touch delivery itself was never held (#20, #21). A touch that slides off keeps scrolling.
+            .overlay(PressTouchView(onBegan: startScrolling, onEnded: stopScrolling))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(title)
         .accessibilityAddTraits(.isButton)
@@ -644,9 +600,61 @@ private struct ScrollHoldButton: View {
         }
     }
 
+    private func startScrolling() {
+        guard !isPressed else { return }
+        isPressed = true
+        repeater.start(
+            initialAmount: initialAmount,
+            repeatAmount: repeatAmount,
+            speed: speed,
+            action: onScroll
+        )
+    }
+
     private func stopScrolling() {
         isPressed = false
         repeater.stop()
+    }
+}
+
+private struct PressTouchView: UIViewRepresentable {
+    let onBegan: () -> Void
+    let onEnded: () -> Void
+
+    func makeUIView(context: Context) -> PressTouchUIView {
+        let view = PressTouchUIView()
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ uiView: PressTouchUIView, context: Context) {
+        uiView.onBegan = onBegan
+        uiView.onEnded = onEnded
+    }
+}
+
+final class PressTouchUIView: UIView {
+    var onBegan: (() -> Void)?
+    var onEnded: (() -> Void)?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let touch = touches.first {
+            let point = touch.location(in: nil)
+            // UITouch.timestamp counts from boot, like systemUptime.
+            phonePadDebugLog(
+                "press touch began delay=\(Int((ProcessInfo.processInfo.systemUptime - touch.timestamp) * 1000))ms "
+                    + "x=\(Int(point.x)) y=\(Int(point.y))"
+            )
+        }
+        onBegan?()
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        onEnded?()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        onEnded?()
     }
 }
 
