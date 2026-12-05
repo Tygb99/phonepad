@@ -68,7 +68,9 @@ struct ContentView: View {
     @EnvironmentObject private var mouseController: BLEMouseController
     // Kept across launches. 4.5 is 1.5x the 3.0 maximum the owner was using (2026-12-05).
     @AppStorage("pointerSensitivity") private var pointerSensitivity = 4.5
-    @AppStorage("scrollSensitivity") private var scrollSensitivity = 1.0
+    // Speed of the scroll buttons (#18). A new key so the 2.7 the owner set on the old two-lip slider,
+    // believing it was the button speed, does not carry over; 1.0 is the Android "빠름" preset (#16).
+    @AppStorage("scrollButtonSpeed") private var scrollButtonSpeed = 1.0
     @State private var scrollRepeater = ContinuousScrollRepeater()
     @State private var isKeyboardPresented = false
 
@@ -126,7 +128,7 @@ struct ContentView: View {
 
             HStack(spacing: 6) {
                 SliderRow(title: "포인터", value: $pointerSensitivity, range: 0.25...6.0)
-                SliderRow(title: "스크롤", value: $scrollSensitivity, range: 0.25...3.0)
+                SliderRow(title: "스크롤", value: $scrollButtonSpeed, range: 0.25...3.0)
             }
             .padding(.top, 10)
         }
@@ -171,6 +173,7 @@ struct ContentView: View {
                     title: "스크롤 ↑",
                     initialAmount: 3,
                     repeatAmount: 2,
+                    speed: scrollButtonSpeed,
                     repeater: scrollRepeater
                 ) { amount in
                     mouseController.wheel(amount)
@@ -180,6 +183,7 @@ struct ContentView: View {
                     title: "스크롤 ↓",
                     initialAmount: -3,
                     repeatAmount: -2,
+                    speed: scrollButtonSpeed,
                     repeater: scrollRepeater
                 ) { amount in
                     mouseController.wheel(amount)
@@ -218,7 +222,6 @@ struct ContentView: View {
 
     private var touchSurface: some View {
         TouchPadView(
-            scrollSensitivity: scrollSensitivity,
             onMove: { dx, dy in
                 mouseController.move(
                     dx: dx * pointerSensitivity,
@@ -507,15 +510,30 @@ final class ContinuousScrollRepeater {
         self.repeatInterval = repeatInterval
     }
 
-    func start(initialAmount: Int8, repeatAmount: Int8, action: @escaping (Int8) -> Void) {
+    // The 스크롤 slider (`speed`, 1.0 = the preset) scales how many ticks go out; the timing stays.
+    // The press always sends at least one tick, and repeat fractions carry so 0.25 sends 1 tick every
+    // other interval instead of nothing (#18).
+    static func pressAmount(_ amount: Int8, speed: Double) -> Int8 {
+        let scaled = max(1, min(127, (Double(abs(Int(amount))) * speed).rounded()))
+        return Int8(amount < 0 ? -scaled : scaled)
+    }
+
+    func start(
+        initialAmount: Int8,
+        repeatAmount: Int8,
+        speed: Double = 1.0,
+        action: @escaping (Int8) -> Void
+    ) {
         stop()
-        action(initialAmount)
+        action(Self.pressAmount(initialAmount, speed: speed))
 
         let initialDelay = initialDelay
         let repeatInterval = repeatInterval
+        let repeatTicks = Double(repeatAmount) * speed
         repeatTask = Task { @MainActor in
             let clock = ContinuousClock()
             var deadline = clock.now + initialDelay
+            var pendingTicks = 0.0
             while true {
                 do {
                     try await clock.sleep(until: deadline)
@@ -524,7 +542,12 @@ final class ContinuousScrollRepeater {
                 }
                 // stop() can land between the wake-up and this hop back to the main actor.
                 guard !Task.isCancelled else { return }
-                action(repeatAmount)
+                pendingTicks += repeatTicks
+                let wholeTicks = max(-127, min(127, pendingTicks.rounded(.towardZero)))
+                if wholeTicks != 0 {
+                    pendingTicks -= wholeTicks
+                    action(Int8(wholeTicks))
+                }
                 // Counted from the schedule, not from the late wake-up, so the interval does not stretch
                 // (the old sleep-after-send loop measured 141 ms for a 135 ms setting on the phone).
                 deadline = max(deadline + repeatInterval, clock.now)
@@ -549,6 +572,7 @@ private struct ScrollHoldButton: View {
     let title: String
     let initialAmount: Int8
     let repeatAmount: Int8
+    let speed: Double
     let repeater: ContinuousScrollRepeater
     let onScroll: (Int8) -> Void
 
@@ -565,6 +589,7 @@ private struct ScrollHoldButton: View {
                         repeater.start(
                             initialAmount: initialAmount,
                             repeatAmount: repeatAmount,
+                            speed: speed,
                             action: onScroll
                         )
                     }
@@ -576,7 +601,7 @@ private struct ScrollHoldButton: View {
         .accessibilityLabel(title)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction {
-            onScroll(initialAmount)
+            onScroll(ContinuousScrollRepeater.pressAmount(initialAmount, speed: speed))
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase != .active {
@@ -715,7 +740,6 @@ private struct MouseButtonView: View {
 }
 
 private struct TouchPadView: UIViewRepresentable {
-    let scrollSensitivity: Double
     let onMove: (Double, Double) -> Void
     let onScroll: (Int8) -> Void
     let onTap: () -> Void
@@ -729,7 +753,6 @@ private struct TouchPadView: UIViewRepresentable {
         view.onTap = onTap
         view.onDoubleTap = onDoubleTap
         view.onTwoFingerTap = onTwoFingerTap
-        view.scrollSensitivity = scrollSensitivity
         return view
     }
 
@@ -739,7 +762,6 @@ private struct TouchPadView: UIViewRepresentable {
         uiView.onTap = onTap
         uiView.onDoubleTap = onDoubleTap
         uiView.onTwoFingerTap = onTwoFingerTap
-        uiView.scrollSensitivity = scrollSensitivity
     }
 }
 
@@ -749,7 +771,6 @@ final class TouchPadUIView: UIView {
     var onTap: (() -> Void)?
     var onDoubleTap: (() -> Void)?
     var onTwoFingerTap: (() -> Void)?
-    var scrollSensitivity = 1.0
 
     private enum Mode {
         case none
@@ -823,9 +844,9 @@ final class TouchPadUIView: UIView {
             awaitingFirstMove = false
         } else if localTouches.count >= 2 {
             mode = .scroll
-            let ticksPerPoint = wheelTicksPerPoint * scrollSensitivity
-            scroll(by: -Double(dy) * ticksPerPoint)
-            scrollVelocity = -Double(dy) / dt * ticksPerPoint * Self.inertiaToDragRatio
+            // One wheel tick per 10 pt, the speed before #15 that the owner asked back for (#18).
+            scroll(by: -dy / 10.0)
+            scrollVelocity = -Double(dy) / dt / 7.5
             lastScrollMoveTime = now
         } else if mode == .pointer {
             onMove?(dx, dy)
@@ -885,15 +906,6 @@ final class TouchPadUIView: UIView {
 
     // Same rule as Android TapPolicy: the whole travelled path must stay inside the slop, and a
     // touch that ends noticeably away from its start after a held moment was a cursor nudge.
-    // Android PhonePad sends one wheel tick per 11 screen pixels (MainActivity.kt); iOS touch deltas
-    // are in points, so convert with the display scale to scroll the same distance per stroke (#15).
-    private static let pixelsPerWheelTick = 11.0
-    private static let inertiaToDragRatio = 10.0 / 7.5
-
-    private var wheelTicksPerPoint: Double {
-        Double(traitCollection.displayScale) / Self.pixelsPerWheelTick
-    }
-
     private static let tapSlop: CGFloat = 12
     private static let tapMaxDuration: CFTimeInterval = 0.28
     private static let smallMoveNet: CGFloat = 4

@@ -154,6 +154,27 @@ final class TouchPadUIViewTests: XCTestCase {
         XCTAssertEqual(amounts, [-2])
     }
 
+    @MainActor
+    func testScrollButtonSpeedScalesTicksAndKeepsDefault() async throws {
+        XCTAssertEqual(ContinuousScrollRepeater.pressAmount(-3, speed: 1.0), -3)
+        XCTAssertEqual(ContinuousScrollRepeater.pressAmount(3, speed: 2.0), 6)
+        XCTAssertEqual(ContinuousScrollRepeater.pressAmount(-3, speed: 0.25), -1, "A press always scrolls")
+
+        let repeater = ContinuousScrollRepeater(
+            initialDelay: .milliseconds(5),
+            repeatInterval: .milliseconds(5)
+        )
+        var amounts: [Int8] = []
+        let fourTicks = expectation(description: "press plus three repeats")
+        repeater.start(initialAmount: -3, repeatAmount: -2, speed: 0.25) { amount in
+            amounts.append(amount)
+            if amounts.count == 4 { fourTicks.fulfill() }
+        }
+        await fulfillment(of: [fourTicks], timeout: 1)
+        repeater.stop()
+        XCTAssertEqual(Array(amounts.prefix(4)), [-1, -1, -1, -1], "0.25 x 2 ticks carries into 1 tick")
+    }
+
     func testExternalButtonAndOneLocalTouchRoutesMovementToPointer() {
         let touchPad = TouchPadUIView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
         let externalButton = UIView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
@@ -222,11 +243,9 @@ final class TouchPadUIViewTests: XCTestCase {
             touchesByView: [ObjectIdentifier(touchPad): [firstTouch, secondTouch]]
         )
         let scrolled = expectation(description: "Two local touches are routed to scroll callback")
-        let androidTicks = Int8((-20 * Double(touchPad.traitCollection.displayScale) / 11).rounded(.towardZero))
-        XCTAssertNotEqual(androidTicks, 0)
 
         touchPad.onScroll = { ticks in
-            XCTAssertEqual(ticks, androidTicks, "20 pt must scroll as many ticks as Android's 11 px per tick")
+            XCTAssertEqual(ticks, -2, "20 pt must scroll 2 ticks, one per 10 pt")
             scrolled.fulfill()
         }
 
