@@ -169,8 +169,8 @@ struct ContentView: View {
             HStack(spacing: 6) {
                 ScrollHoldButton(
                     title: "스크롤 ↑",
-                    initialAmount: 2,
-                    repeatAmount: 1,
+                    initialAmount: 3,
+                    repeatAmount: 2,
                     repeater: scrollRepeater
                 ) { amount in
                     mouseController.wheel(amount)
@@ -178,8 +178,8 @@ struct ContentView: View {
 
                 ScrollHoldButton(
                     title: "스크롤 ↓",
-                    initialAmount: -2,
-                    repeatAmount: -1,
+                    initialAmount: -3,
+                    repeatAmount: -2,
                     repeater: scrollRepeater
                 ) { amount in
                     mouseController.wheel(amount)
@@ -493,33 +493,41 @@ private struct TextKeyboardCaptureView: UIViewRepresentable {
 
 @MainActor
 final class ContinuousScrollRepeater {
-    private let initialDelayNanoseconds: UInt64
-    private let repeatIntervalNanoseconds: UInt64
+    private let initialDelay: Duration
+    private let repeatInterval: Duration
     private var repeatTask: Task<Void, Never>?
 
+    // The Android app's "빠름" scroll-button preset (MainActivity scrollInitialDelayMs 210,
+    // scrollRepeatIntervalMs 90; the buttons send 3 then 2), which the owner chose (#16).
     init(
-        initialDelayNanoseconds: UInt64 = 260_000_000,
-        repeatIntervalNanoseconds: UInt64 = 135_000_000
+        initialDelay: Duration = .milliseconds(210),
+        repeatInterval: Duration = .milliseconds(90)
     ) {
-        self.initialDelayNanoseconds = initialDelayNanoseconds
-        self.repeatIntervalNanoseconds = repeatIntervalNanoseconds
+        self.initialDelay = initialDelay
+        self.repeatInterval = repeatInterval
     }
 
     func start(initialAmount: Int8, repeatAmount: Int8, action: @escaping (Int8) -> Void) {
         stop()
         action(initialAmount)
 
-        let initialDelayNanoseconds = initialDelayNanoseconds
-        let repeatIntervalNanoseconds = repeatIntervalNanoseconds
+        let initialDelay = initialDelay
+        let repeatInterval = repeatInterval
         repeatTask = Task { @MainActor in
-            do {
-                try await Task.sleep(nanoseconds: initialDelayNanoseconds)
-                while !Task.isCancelled {
-                    action(repeatAmount)
-                    try await Task.sleep(nanoseconds: repeatIntervalNanoseconds)
+            let clock = ContinuousClock()
+            var deadline = clock.now + initialDelay
+            while true {
+                do {
+                    try await clock.sleep(until: deadline)
+                } catch {
+                    return
                 }
-            } catch {
-                return
+                // stop() can land between the wake-up and this hop back to the main actor.
+                guard !Task.isCancelled else { return }
+                action(repeatAmount)
+                // Counted from the schedule, not from the late wake-up, so the interval does not stretch
+                // (the old sleep-after-send loop measured 141 ms for a 135 ms setting on the phone).
+                deadline = max(deadline + repeatInterval, clock.now)
             }
         }
     }

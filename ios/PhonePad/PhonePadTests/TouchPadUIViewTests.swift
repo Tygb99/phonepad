@@ -117,8 +117,8 @@ final class TouchPadUIViewTests: XCTestCase {
     @MainActor
     func testContinuousScrollRepeaterSendsInitialThenRepeatsUntilStopped() async throws {
         let repeater = ContinuousScrollRepeater(
-            initialDelayNanoseconds: 20_000_000,
-            repeatIntervalNanoseconds: 15_000_000
+            initialDelay: .milliseconds(20),
+            repeatInterval: .milliseconds(15)
         )
         var amounts: [Int8] = []
 
@@ -140,8 +140,8 @@ final class TouchPadUIViewTests: XCTestCase {
     @MainActor
     func testContinuousScrollRepeaterStopsBeforeFirstRepeat() async throws {
         let repeater = ContinuousScrollRepeater(
-            initialDelayNanoseconds: 30_000_000,
-            repeatIntervalNanoseconds: 15_000_000
+            initialDelay: .milliseconds(30),
+            repeatInterval: .milliseconds(15)
         )
         var amounts: [Int8] = []
 
