@@ -101,6 +101,10 @@ struct ContentView: View {
         }
         .background(PadTheme.background.ignoresSafeArea())
         .preferredColorScheme(.dark)
+        // iOS holds touches near the bottom edge until its home-swipe gate decides (logged
+        // "System gesture gate timed out"): the 스크롤 ↓ button only fired on lift or ~750 ms in (#20).
+        // Deferring the bottom-edge system gesture hands those touches over at once; home then takes two swipes.
+        .defersSystemGestures(on: .bottom)
         .sheet(isPresented: $isKeyboardPresented) {
             KeyboardSheet()
                 .environmentObject(mouseController)
