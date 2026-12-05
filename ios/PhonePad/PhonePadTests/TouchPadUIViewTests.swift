@@ -222,9 +222,11 @@ final class TouchPadUIViewTests: XCTestCase {
             touchesByView: [ObjectIdentifier(touchPad): [firstTouch, secondTouch]]
         )
         let scrolled = expectation(description: "Two local touches are routed to scroll callback")
+        let androidTicks = Int8((-20 * Double(touchPad.traitCollection.displayScale) / 11).rounded(.towardZero))
+        XCTAssertNotEqual(androidTicks, 0)
 
         touchPad.onScroll = { ticks in
-            XCTAssertEqual(ticks, -2)
+            XCTAssertEqual(ticks, androidTicks, "20 pt must scroll as many ticks as Android's 11 px per tick")
             scrolled.fulfill()
         }
 

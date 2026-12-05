@@ -814,8 +814,9 @@ final class TouchPadUIView: UIView {
             awaitingFirstMove = false
         } else if localTouches.count >= 2 {
             mode = .scroll
-            scroll(by: (-dy / 10.0) * scrollSensitivity)
-            scrollVelocity = (-Double(dy) / dt / 7.5) * scrollSensitivity
+            let ticksPerPoint = wheelTicksPerPoint * scrollSensitivity
+            scroll(by: -Double(dy) * ticksPerPoint)
+            scrollVelocity = -Double(dy) / dt * ticksPerPoint * Self.inertiaToDragRatio
             lastScrollMoveTime = now
         } else if mode == .pointer {
             onMove?(dx, dy)
@@ -875,6 +876,15 @@ final class TouchPadUIView: UIView {
 
     // Same rule as Android TapPolicy: the whole travelled path must stay inside the slop, and a
     // touch that ends noticeably away from its start after a held moment was a cursor nudge.
+    // Android PhonePad sends one wheel tick per 11 screen pixels (MainActivity.kt); iOS touch deltas
+    // are in points, so convert with the display scale to scroll the same distance per stroke (#15).
+    private static let pixelsPerWheelTick = 11.0
+    private static let inertiaToDragRatio = 10.0 / 7.5
+
+    private var wheelTicksPerPoint: Double {
+        Double(traitCollection.displayScale) / Self.pixelsPerWheelTick
+    }
+
     private static let tapSlop: CGFloat = 12
     private static let tapMaxDuration: CFTimeInterval = 0.28
     private static let smallMoveNet: CGFloat = 4
