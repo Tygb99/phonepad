@@ -34,6 +34,7 @@ final class BLEMouseController: NSObject, ObservableObject {
     private var mouseCharacteristic: CBCharacteristic?
     private var currentButtons: UInt8 = 0
     private var pendingMove = MoveAccumulator()
+    private var pendingReportTask: DispatchWorkItem?
     private var shouldAutoConnect = true
     private var nextSequenceID: UInt8 = 0
     private var isFallbackScan = false
@@ -123,19 +124,33 @@ final class BLEMouseController: NSObject, ObservableObject {
         flushPendingMove()
     }
 
-    // Whole counts go out now and the fraction rides on the next packet, so slow strokes keep
-    // their exact length (#13). While CoreBluetooth's write-without-response buffer is full the
-    // movement waits here and merges, and peripheralIsReady(toSendWriteWithoutResponse:) sends it.
+    // Movement and wheel share one 30 Hz report. A trailing task drains the last input even
+    // when the touch has ended; a full BLE buffer waits for the peripheral's ready callback.
     private func flushPendingMove() {
         guard let connectedPeripheral, let mouseCharacteristic else {
+            pendingReportTask?.cancel()
+            pendingReportTask = nil
             pendingMove.reset()
             return
         }
         let usesWriteBuffer = mouseCharacteristic.properties.contains(.writeWithoutResponse)
-        while !usesWriteBuffer || connectedPeripheral.canSendWriteWithoutResponse,
-              let counts = pendingMove.takeCounts() {
-            sendPacket(dx: counts.dx, dy: counts.dy, buttons: currentButtons, wheel: 0)
+        guard !usesWriteBuffer || connectedPeripheral.canSendWriteWithoutResponse else { return }
+        let now = Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
+        if let report = pendingMove.takeReport(at: now) {
+            phonePadDebugLog("mouse report t=\(now) dx=\(report.dx) dy=\(report.dy) wheel=\(report.wheel)")
+            sendPacket(dx: report.dx, dy: report.dy, buttons: currentButtons, wheel: report.wheel)
         }
+        guard pendingMove.hasPendingReport, pendingReportTask == nil else { return }
+        let task = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            pendingReportTask = nil
+            flushPendingMove()
+        }
+        pendingReportTask = task
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + max(0, pendingMove.nextReportTime - now),
+            execute: task
+        )
     }
 
     func setButton(_ button: MouseButton, pressed: Bool) {
@@ -150,7 +165,8 @@ final class BLEMouseController: NSObject, ObservableObject {
 
     func wheel(_ amount: Int8) {
         phonePadDebugLog("mouse wheel \(amount)")
-        sendPacket(dx: 0, dy: 0, buttons: currentButtons, wheel: amount)
+        pendingMove.add(wheel: amount)
+        flushPendingMove()
     }
 
     func click(_ button: MouseButton = .left) {
@@ -181,6 +197,8 @@ final class BLEMouseController: NSObject, ObservableObject {
 
     func releaseAll() {
         currentButtons = 0
+        pendingReportTask?.cancel()
+        pendingReportTask = nil
         pendingMove.reset()
         writeControlPacket(Data([Self.packetReleaseAll, nextSequence()]))
     }
@@ -257,6 +275,8 @@ final class BLEMouseController: NSObject, ObservableObject {
         connectedPeripheral = nil
         mouseCharacteristic = nil
         currentButtons = 0
+        pendingReportTask?.cancel()
+        pendingReportTask = nil
         pendingMove.reset()
         isConnected = false
         statusText = status
@@ -385,10 +405,29 @@ extension BLEMouseController: CBPeripheralDelegate {
 struct MoveAccumulator {
     private var pendingX = 0.0
     private var pendingY = 0.0
+    private var pendingWheel = 0
+    private(set) var nextReportTime = 0.0
+
+    var hasPendingReport: Bool {
+        abs(pendingX) >= 1 || abs(pendingY) >= 1 || pendingWheel != 0
+    }
 
     mutating func add(dx: Double, dy: Double) {
         pendingX += dx
         pendingY += dy
+    }
+
+    mutating func add(wheel: Int8) {
+        pendingWheel += Int(wheel)
+    }
+
+    mutating func takeReport(at time: TimeInterval) -> (dx: Int8, dy: Int8, wheel: Int8)? {
+        guard time >= nextReportTime, hasPendingReport else { return nil }
+        let counts = takeCounts()
+        let wheel = Int8(max(-127, min(127, pendingWheel)))
+        pendingWheel -= Int(wheel)
+        nextReportTime = time + 1.0 / 30.0
+        return (counts?.dx ?? 0, counts?.dy ?? 0, wheel)
     }
 
     mutating func takeCounts() -> (dx: Int8, dy: Int8)? {
@@ -403,6 +442,8 @@ struct MoveAccumulator {
     mutating func reset() {
         pendingX = 0
         pendingY = 0
+        pendingWheel = 0
+        nextReportTime = 0
     }
 
     // Only whole counts leave; the fraction keeps its sign and stays under 1. Rounding to nearest

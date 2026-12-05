@@ -333,6 +333,66 @@ final class TouchPadUIViewTests: XCTestCase {
 }
 
 final class MoveAccumulatorTests: XCTestCase {
+    func testReportsMergeMovementAndWheelUntilThirtyHzDeadline() {
+        var accumulator = MoveAccumulator()
+        accumulator.add(dx: 1, dy: 0)
+        XCTAssertEqual(accumulator.takeReport(at: 10)?.dx, 1)
+
+        accumulator.add(dx: 0.4, dy: -2)
+        accumulator.add(wheel: 2)
+        XCTAssertNil(accumulator.takeReport(at: 10.016))
+        accumulator.add(dx: 1.2, dy: -3)
+        accumulator.add(wheel: 3)
+        XCTAssertNil(accumulator.takeReport(at: 10.033))
+
+        let report = accumulator.takeReport(at: 10.034)
+        XCTAssertEqual(report?.dx, 1)
+        XCTAssertEqual(report?.dy, -5)
+        XCTAssertEqual(report?.wheel, 5)
+        accumulator.add(dx: 0.5, dy: 0)
+        XCTAssertEqual(accumulator.takeReport(at: 10.068)?.dx, 1, "The fractional remainder must survive batching")
+    }
+
+    func testLargeReportDrainsAcrossTicksWithoutAnotherTouch() {
+        var accumulator = MoveAccumulator()
+        accumulator.add(dx: 300, dy: 0)
+        accumulator.add(wheel: 127)
+        accumulator.add(wheel: 73)
+        let first = accumulator.takeReport(at: 10)
+        XCTAssertEqual(first?.dx, 127)
+        XCTAssertEqual(first?.wheel, 127)
+        XCTAssertNil(accumulator.takeReport(at: 10.001))
+        let second = accumulator.takeReport(at: 10.034)
+        XCTAssertEqual(second?.dx, 127)
+        XCTAssertEqual(second?.wheel, 73)
+        XCTAssertEqual(accumulator.takeReport(at: 10.068)?.dx, 46)
+        XCTAssertFalse(accumulator.hasPendingReport)
+    }
+
+    func testDelayedTickDoesNotCatchUpWithABurst() {
+        var accumulator = MoveAccumulator()
+        accumulator.add(dx: 300, dy: 0)
+        _ = accumulator.takeReport(at: 10)
+        XCTAssertEqual(accumulator.takeReport(at: 11)?.dx, 127)
+        XCTAssertNil(accumulator.takeReport(at: 11.001))
+        XCTAssertEqual(accumulator.takeReport(at: 11.034)?.dx, 46)
+    }
+
+    func testReleaseDiscardsMovementWheelAndOldDeadline() {
+        var accumulator = MoveAccumulator()
+        accumulator.add(dx: 2, dy: 0)
+        _ = accumulator.takeReport(at: 10)
+        accumulator.add(dx: 30.5, dy: -20)
+        accumulator.add(wheel: -12)
+        accumulator.reset()
+        XCTAssertNil(accumulator.takeReport(at: 10.001))
+        accumulator.add(wheel: 1)
+        let report = accumulator.takeReport(at: 10.002)
+        XCTAssertEqual(report?.dx, 0)
+        XCTAssertEqual(report?.dy, 0)
+        XCTAssertEqual(report?.wheel, 1)
+    }
+
     func testFractionsCarryIntoLaterPackets() {
         var accumulator = MoveAccumulator()
         var sent: [Int8] = []
