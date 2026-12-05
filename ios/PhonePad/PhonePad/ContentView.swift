@@ -781,6 +781,7 @@ final class TouchPadUIView: UIView {
         let localTouches = event.touches(for: self) ?? touches
         guard let centroid = centroid(for: localTouches) else { return }
         touchStartCount = localTouches.count
+        phonePadDebugLog("touch began n=\(touchStartCount) x=\(centroid.x) y=\(centroid.y)")
         mode = touchStartCount >= 2 ? .scroll : .pointer
         lastCentroid = centroid
         tapTravel = .zero
@@ -802,6 +803,7 @@ final class TouchPadUIView: UIView {
         let dt = max(0.001, now - lastMoveTime)
         let dx = centroid.x - lastCentroid.x
         let dy = centroid.y - lastCentroid.y
+        phonePadDebugLog("touch move n=\(localTouches.count) dt_ms=\(Int(dt * 1000)) dx=\(dx) dy=\(dy)")
 
         if localTouches.count >= 2 {
             mode = .scroll

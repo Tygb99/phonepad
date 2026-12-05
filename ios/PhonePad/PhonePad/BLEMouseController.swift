@@ -1,6 +1,19 @@
 import Combine
 import CoreBluetooth
 import Foundation
+import os
+
+#if DEBUG
+private let phonePadLog = Logger(subsystem: "com.tygb99.phonepad.ios", category: "input")
+#endif
+
+// Debug builds only: read back with the device syslog to measure touch and BLE timing.
+func phonePadDebugLog(_ message: @autoclosure () -> String) {
+#if DEBUG
+    let text = message()
+    phonePadLog.notice("\(text, privacy: .public)")
+#endif
+}
 
 final class BLEMouseController: NSObject, ObservableObject {
     static let serviceUUID = CBUUID(string: "7c2d2b6a-8f3e-4c6f-8d6f-01b0f4dd1000")
@@ -104,6 +117,7 @@ final class BLEMouseController: NSObject, ObservableObject {
     }
 
     func move(dx: Double, dy: Double) {
+        phonePadDebugLog("mouse move dx=\(dx) dy=\(dy) canSend=\(connectedPeripheral?.canSendWriteWithoutResponse ?? false)")
         sendPacket(
             dx: Self.clampInt8(dx),
             dy: Self.clampInt8(dy),
@@ -123,6 +137,7 @@ final class BLEMouseController: NSObject, ObservableObject {
     }
 
     func wheel(_ amount: Int8) {
+        phonePadDebugLog("mouse wheel \(amount)")
         sendPacket(dx: 0, dy: 0, buttons: currentButtons, wheel: amount)
     }
 
