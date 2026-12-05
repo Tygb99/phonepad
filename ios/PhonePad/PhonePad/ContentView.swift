@@ -73,6 +73,8 @@ struct ContentView: View {
     @AppStorage("scrollButtonSpeed") private var scrollButtonSpeed = 1.0
     @State private var scrollRepeater = ContinuousScrollRepeater()
     @State private var isKeyboardPresented = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var deferredEdges: Edge.Set = .bottom
 
     var body: some View {
         GeometryReader { proxy in
@@ -104,12 +106,32 @@ struct ContentView: View {
         // iOS holds touches near the bottom edge until its home-swipe gate decides (logged
         // "System gesture gate timed out"): the 스크롤 ↓ button only fired on lift or ~750 ms in (#20).
         // Deferring the bottom-edge system gesture hands those touches over at once; home then takes two swipes.
-        .defersSystemGestures(on: .bottom)
+        // After the app came back from home the gate held ↓ again (~745 ms, #21), so every return to active
+        // clears and re-sets the edge, making SwiftUI hand a changed value to the system.
+        .defersSystemGestures(on: deferredEdges)
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            deferredEdges = []
+            DispatchQueue.main.async {
+                deferredEdges = .bottom
+                DispatchQueue.main.async { logDeferredEdges() }
+            }
+        }
         .sheet(isPresented: $isKeyboardPresented) {
             KeyboardSheet()
                 .environmentObject(mouseController)
                 .preferredColorScheme(.dark)
         }
+    }
+
+    private func logDeferredEdges() {
+        phonePadDebugLog({
+            let root = UIApplication.shared.connectedScenes
+                .compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }
+                .first
+            let edges = root?.preferredScreenEdgesDeferringSystemGestures.rawValue ?? 0
+            return "defer edges active root=\(edges)"
+        }())
     }
 
     private var touchpadColumn: some View {
@@ -586,10 +608,15 @@ private struct ScrollHoldButton: View {
             .padSurface(isPressed ? PadTheme.buttonPressed : PadTheme.button, stroke: PadTheme.buttonStroke)
             .contentShape(Rectangle())
             .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .onChanged { value in
                         guard !isPressed else { return }
                         isPressed = true
+                        // Touch-down to action, read back from the device log (#21).
+                        phonePadDebugLog(
+                            "scroll press \(initialAmount) delay=\(Int(Date().timeIntervalSince(value.time) * 1000))ms "
+                                + "y=\(Int(value.startLocation.y))"
+                        )
                         repeater.start(
                             initialAmount: initialAmount,
                             repeatAmount: repeatAmount,
